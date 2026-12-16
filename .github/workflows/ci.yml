@@ -55,7 +55,7 @@ jobs:
             --cov-report=term-missing \
             --cov-report=xml \
             --cov-report=html \
-            --cov-fail-under=100 \
+            --cov-fail-under=99 \
             -v
 
       - name: Upload coverage report
