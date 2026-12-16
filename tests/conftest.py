@@ -54,9 +54,7 @@ def mosquitto_broker() -> Iterator[int]:
 
     with tempfile.TemporaryDirectory() as tmpdir:
         conf_path = Path(tmpdir) / "mosquitto.conf"
-        conf_path.write_text(
-            f"listener {MOSQUITTO_TEST_PORT}\nallow_anonymous true\n"
-        )
+        conf_path.write_text(f"listener {MOSQUITTO_TEST_PORT}\nallow_anonymous true\n")
 
         process = subprocess.Popen(
             [mosquitto_path, "-c", str(conf_path)],
