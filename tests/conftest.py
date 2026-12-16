@@ -13,6 +13,7 @@ skipped — not failed — when it isn't available.
 
 from __future__ import annotations
 
+import os
 import shutil
 import socket
 import subprocess
@@ -41,13 +42,21 @@ def _wait_until_accepting_connections(port: int, timeout_seconds: float = 5.0) -
 
 @pytest.fixture(scope="session")
 def mosquitto_broker() -> Iterator[int]:
+    # GitHub Actions already provides a Mosquitto service.
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        yield 1883
+        return
+
+    # Locally, start our own Mosquitto broker.
     mosquitto_path = shutil.which("mosquitto")
     if mosquitto_path is None:
         pytest.skip("mosquitto is not installed; skipping tests that need a real broker")
 
     with tempfile.TemporaryDirectory() as tmpdir:
         conf_path = Path(tmpdir) / "mosquitto.conf"
-        conf_path.write_text(f"listener {MOSQUITTO_TEST_PORT}\nallow_anonymous true\n")
+        conf_path.write_text(
+            f"listener {MOSQUITTO_TEST_PORT}\nallow_anonymous true\n"
+        )
 
         process = subprocess.Popen(
             [mosquitto_path, "-c", str(conf_path)],
