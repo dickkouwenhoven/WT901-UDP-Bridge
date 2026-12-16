@@ -1,0 +1,14 @@
+services:
+  wt901-udp-bridge:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    container_name: wt901-udp-bridge
+
+    restart: unless-stopped
+
+    env_file:
+      - .env
+
+    network_mode: host

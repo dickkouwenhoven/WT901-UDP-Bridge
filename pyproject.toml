@@ -1,0 +1,76 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "wt901-udp-bridge"
+version = "0.1.0"
+description = "Standalone WT901 UDP -> MQTT adapter for angle sensor readings."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+
+authors = [
+	{ name = "Dick Kouwenhoven", email = "dick.kouwenhoven@planet.nl" }
+]
+
+keywords = [
+	"homeassistant",
+	"mqtt",
+	"iot",
+	"witmotion",
+	"automation",
+	"python",
+	"smarthome",
+]
+
+classifiers = [
+	"Development Status :: 4 - Beta",
+	"License :: OSI Approved :: MIT License",
+	"Intended Audience :: Developers",
+	"Topic :: Home Automation",
+	"Programming Language :: Python :: 3.12",
+	"Programming Language :: Python :: 3.13",
+	"Programming Language :: Python :: 3.14",
+]
+
+dependencies = [
+    "aiomqtt>=2.5.1",
+	"python-dotenv>=1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=0.23",
+    "pytest-cov>=5.0",
+    "mypy>=1.9",
+    "ruff>=0.4",
+]
+
+[project.scripts]
+wt901-udp-bridge = "wt901_udp_bridge.main:main"
+
+[project.urls]
+Homepage = "https://github.com/dickkouwenhoven/WT901-UDP-Bridge"
+Repository = "https://github.com/dickkouwenhoven/WT901-UDP-Bridge"
+Issues = "https://github.com/dickkouwenhoven/WT901-UDP-Bridge/issues"
+Changelog = "https://github.com/dickkouwenhoven/WT901-UDP-Bridge/releases"
+
+[tool.hatch.build.targets.wheel]
+packages = ["wt901_udp_bridge"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

@@ -1,0 +1,51 @@
+# .dockerignore
+
+# Version Control
+.git
+.gitignore
+
+# Python artifacts
+*.pyo
+*.pyd
+.Python
+*.egg-info
+dist/
+
+# Virtual environments
+.venv
+env
+
+# Test and coverage artifacts
+.pytest_cache
+.coverage
+coverage.xml
+htmlcov/
+
+# Type checker cache
+.mypy_cache
+
+# IDE and editor files
+.vscode
+.idea
+*.swp
+*.swo
+
+# Docker files (no need to copy into image)
+Dockerfile
+docker-compose.yml
+.dockerignore
+
+# Documentation
+docs/
+
+# Examples (not needed for tests)
+examples/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Secrets - never copy these
+*.key
+*.crt
+mosquitto/passwd
