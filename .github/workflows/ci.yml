@@ -1,6 +1,4 @@
 
-# .github/workflows/ci.yml
-
 name: CI
 
 on:
@@ -19,19 +17,6 @@ jobs:
       matrix:
         python-version: ["3.12", "3.13", "3.14"]
 
-    services:
-      mqtt:
-        image: eclipse-mosquitto:2.0
-        ports:
-          - 1883:1883
-        volumes:
-          - ${{ github.workspace }}/mosquitto/ci.conf:/mosquitto/config/mosquitto.conf:ro
-        options: >-
-          --health-cmd "nc -z localhost 1883 || exit 1"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
-          --health-start-period 5s
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -41,6 +26,12 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
+
+      - name: Install Mosquitto
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mosquitto
+          sudo service mosquitto stop || true
 
       - name: Install dependencies
         run: |
