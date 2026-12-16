@@ -74,7 +74,7 @@ class Wt901UdpToMqttBridge:
         heartbeat_seconds: float = 30.0,
         flat_accel_x_g: float = 0.0,
         flat_accel_y_g: float = 0.0,
-        flat_accel_z_g: float =0.0,
+        flat_accel_z_g: float = 0.0,
     ) -> None:
         self._listen_host = listen_host
         self._listen_port = listen_port
@@ -122,7 +122,9 @@ class Wt901UdpToMqttBridge:
         self._transport = transport
         logger.info(
             "Listening for WT901 UDP frames on %s:%d, publishing to MQTT topic %r",
-            self._listen_host, self._listen_port, self._mqtt_topic,
+            self._listen_host,
+            self._listen_port,
+            self._mqtt_topic,
         )
 
     async def stop(self) -> None:
@@ -141,9 +143,7 @@ class Wt901UdpToMqttBridge:
         frame = parse_frame(data)
 
         if frame is None:
-            logger.warning(
-                "Could not parse WT901WIFI frame"
-            )
+            logger.warning("Could not parse WT901WIFI frame")
             return
 
         logger.info(
@@ -162,9 +162,9 @@ class Wt901UdpToMqttBridge:
 
         try:
             tilt_deg = acceleration_to_tilt_angle(
-                x_g= frame.acceleration.x_g,
-                y_g= frame.acceleration.y_g,
-                z_g= frame.acceleration.z_g,
+                x_g=frame.acceleration.x_g,
+                y_g=frame.acceleration.y_g,
+                z_g=frame.acceleration.z_g,
                 flat_x_g=self._flat_accel_x_g,
                 flat_y_g=self._flat_accel_y_g,
                 flat_z_g=self._flat_accel_z_g,
@@ -213,6 +213,7 @@ class Wt901UdpToMqttBridge:
             self._mqtt_topic,
         )
 
+
 def _bridge_from_env() -> Wt901UdpToMqttBridge:
     return Wt901UdpToMqttBridge(
         listen_host=os.environ.get("WT901_UDP_LISTEN_HOST", "0.0.0.0"),  # noqa: S104
@@ -225,7 +226,7 @@ def _bridge_from_env() -> Wt901UdpToMqttBridge:
         mqtt_password=os.environ.get("WT901_MQTT_PASSWORD"),
         min_change_deg=float(os.environ.get("WT901_MIN_CHANGE_DEG", "0.2")),
         heartbeat_seconds=float(os.environ.get("WT901_HEARTBEAT_SECONDS", "30")),
-        flat_accel_x_g=   float(os.environ.get("WT901_FLAT_ACCEL_X_G", "0.0")),
+        flat_accel_x_g=float(os.environ.get("WT901_FLAT_ACCEL_X_G", "0.0")),
         flat_accel_y_g=float(os.environ.get("WT901_FLAT_ACCEL_Y_G", "0.0")),
         flat_accel_z_g=float(os.environ.get("WT901_FLAT_ACCEL_Z_G", "0.0")),
     )

@@ -234,6 +234,7 @@ def test_main() -> None:
         ),
     ):
         from wt901_udp_bridge.main import main
+
         main()
 
     assert calls == {"dotenv": 1, "bridge": 1}

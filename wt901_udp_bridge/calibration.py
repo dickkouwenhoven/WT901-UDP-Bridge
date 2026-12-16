@@ -27,26 +27,14 @@ def acceleration_to_tilt_angle(
     mounted perfectly axis-aligned with the bed's hinge.
     """
 
-    current_length = math.sqrt(
-        x_g * x_g +
-        y_g * y_g +
-        z_g * z_g
-    )
+    current_length = math.sqrt(x_g * x_g + y_g * y_g + z_g * z_g)
 
-    flat_length = math.sqrt(
-        flat_x_g * flat_x_g +
-        flat_y_g * flat_y_g +
-        flat_z_g * flat_z_g
-    )
+    flat_length = math.sqrt(flat_x_g * flat_x_g + flat_y_g * flat_y_g + flat_z_g * flat_z_g)
 
     if current_length == 0.0 or flat_length == 0.0:
         raise ValueError("Acceleration vector has zero length")
 
-    dot_product = (
-        x_g * flat_x_g +
-        y_g * flat_y_g +
-        z_g * flat_z_g
-    )
+    dot_product = x_g * flat_x_g + y_g * flat_y_g + z_g * flat_z_g
 
     cosine = dot_product / (current_length * flat_length)
 
