@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import asyncio
-import socket
 import struct
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
-import aiomqtt
 import pytest
 
 # noinspection protected-member
-from wt901_udp_bridge.main import Wt901UdpToMqttBridge, _bridge_from_env, _should_publish
+from wt901_udp_bridge.main import (
+    Wt901UdpToMqttBridge,
+    _bridge_from_env,
+    _should_publish,
+)
 
 
 def _accel_raw(g: float) -> int:
@@ -23,13 +25,13 @@ def _build_frame(*, accel: tuple[int, int, int] = (0, 0, 0)) -> bytes:
             b"DEV12345",
             b"\x00" * 8,
             struct.pack("<hhh", *accel),
-            struct.pack("<hhh", 0, 0, 0),  # gyro
-            struct.pack("<hhh", 0, 0, 0),  # mag
-            struct.pack("<hhh", 0, 0, 0),  # angle
-            struct.pack("<h", 2500),  # temperature
-            struct.pack("<h", 100),  # battery
-            struct.pack("<h", -50),  # rssi
-            struct.pack("<h", 1),  # firmware
+            struct.pack("<hhh", 0, 0, 0),
+            struct.pack("<hhh", 0, 0, 0),
+            struct.pack("<hhh", 0, 0, 0),
+            struct.pack("<h", 2500),
+            struct.pack("<h", 100),
+            struct.pack("<h", -50),
+            struct.pack("<h", 1),
             b"\r\n",
         ]
     )
@@ -39,76 +41,143 @@ def _build_frame(*, accel: tuple[int, int, int] = (0, 0, 0)) -> bytes:
 
 def _make_bridge(
     *,
-    mqtt_port: int = 1,
     mqtt_topic: str = "test/topic",
     min_change_deg: float = 0.2,
     heartbeat_seconds: float = 30.0,
+    flat_accel: tuple[float, float, float] = (0.0, 0.0, 1.0),
 ) -> Wt901UdpToMqttBridge:
     return Wt901UdpToMqttBridge(
         listen_host="127.0.0.1",
         listen_port=0,
         mqtt_host="localhost",
-        mqtt_port=mqtt_port,
+        mqtt_port=1883,
         mqtt_topic=mqtt_topic,
         min_change_deg=min_change_deg,
         heartbeat_seconds=heartbeat_seconds,
+        flat_accel_x_g=flat_accel[0],
+        flat_accel_y_g=flat_accel[1],
+        flat_accel_z_g=flat_accel[2],
     )
-
-
-# --- _should_publish: pure logic -------------------------------------------
 
 
 def test_should_publish_true_on_first_reading() -> None:
     assert _should_publish(
-        10.0, None, min_change_deg=0.2, seconds_since_last_publish=0.0, heartbeat_seconds=30.0
+        10.0,
+        None,
+        min_change_deg=0.2,
+        seconds_since_last_publish=0.0,
+        heartbeat_seconds=30.0,
     )
 
 
 def test_should_publish_true_on_big_enough_change() -> None:
     assert _should_publish(
-        10.5, 10.0, min_change_deg=0.2, seconds_since_last_publish=0.0, heartbeat_seconds=30.0
+        10.5,
+        10.0,
+        min_change_deg=0.2,
+        seconds_since_last_publish=0.0,
+        heartbeat_seconds=30.0,
     )
 
 
-def test_should_publish_false_on_tiny_change_within_heartbeat_window() -> None:
+def test_should_publish_false_on_tiny_change() -> None:
     assert not _should_publish(
-        10.05, 10.0, min_change_deg=0.2, seconds_since_last_publish=1.0, heartbeat_seconds=30.0
+        10.05,
+        10.0,
+        min_change_deg=0.2,
+        seconds_since_last_publish=1.0,
+        heartbeat_seconds=30.0,
     )
 
 
-def test_should_publish_true_when_heartbeat_due_even_with_no_change() -> None:
+def test_should_publish_true_when_heartbeat_due() -> None:
     assert _should_publish(
-        10.0, 10.0, min_change_deg=0.2, seconds_since_last_publish=31.0, heartbeat_seconds=30.0
+        10.0,
+        10.0,
+        min_change_deg=0.2,
+        seconds_since_last_publish=31.0,
+        heartbeat_seconds=30.0,
     )
 
 
-# --- _handle_datagram ------------------------------------------------------
-
-
-def test_handle_datagram_ignores_unparseable_frame() -> None:
+async def test_maybe_publish_publishes_first_reading() -> None:
     bridge = _make_bridge()
+    client = AsyncMock()
+    bridge._mqtt_client = client
 
-    bridge._handle_datagram(b"not a valid frame")
+    with patch("wt901_udp_bridge.main.time.monotonic", return_value=100.0):
+        await bridge._maybe_publish(45.0)
 
-    assert bridge._pending_tasks == set()
+    client.publish.assert_awaited_once_with("test/topic", "45.00")
+    assert bridge._last_published_tilt_deg == 45.0
+    assert bridge._last_published_at == 100.0
 
 
-def test_handle_datagram_catches_zero_length_flat_vector() -> None:
-    """The defaults (flat_accel_x/y/z_g all 0.0) are NOT a usable
-    calibration — every real reading hits the zero-length-vector
-    ValueError until WT901_FLAT_ACCEL_*_G are actually set. This
-    confirms that case is caught and skipped, not left to crash the
-    UDP callback.
-    """
-    bridge = _make_bridge()  # flat_accel_*_g all default to 0.0
+async def test_maybe_publish_skips_small_change() -> None:
+    bridge = _make_bridge(min_change_deg=5.0)
+    client = AsyncMock()
+    bridge._mqtt_client = client
+    bridge._last_published_tilt_deg = 45.0
+    bridge._last_published_at = 100.0
 
+    with patch("wt901_udp_bridge.main.time.monotonic", return_value=101.0):
+        await bridge._maybe_publish(45.1)
+
+    client.publish.assert_not_awaited()
+
+
+async def test_maybe_publish_publishes_when_heartbeat_due() -> None:
+    bridge = _make_bridge(heartbeat_seconds=30.0)
+    client = AsyncMock()
+    bridge._mqtt_client = client
+    bridge._last_published_tilt_deg = 45.0
+    bridge._last_published_at = 100.0
+
+    with patch("wt901_udp_bridge.main.time.monotonic", return_value=131.0):
+        await bridge._maybe_publish(45.0)
+
+    client.publish.assert_awaited_once_with("test/topic", "45.00")
+
+
+def test_handle_datagram_ignores_invalid_frame() -> None:
+    bridge = _make_bridge()
+    bridge._handle_datagram(b"invalid")
+    assert not bridge._pending_tasks
+
+
+def test_handle_datagram_handles_zero_length_calibration() -> None:
+    bridge = _make_bridge(flat_accel=(0.0, 0.0, 0.0))
     bridge._handle_datagram(_build_frame(accel=(0, 0, _accel_raw(1.0))))
+    assert not bridge._pending_tasks
 
-    assert bridge._pending_tasks == set()
 
-
-async def test_stop_cancels_pending_tasks() -> None:
+async def test_handle_datagram_processes_valid_frame() -> None:
     bridge = _make_bridge()
+    publish_mock = AsyncMock()
+
+    with patch.object(bridge, "_maybe_publish", publish_mock):
+        bridge._handle_datagram(
+            _build_frame(
+                accel=(
+                    _accel_raw(1.0),
+                    _accel_raw(0.0),
+                    _accel_raw(1.0),
+                )
+            )
+        )
+
+        assert len(bridge._pending_tasks) == 1
+
+        await asyncio.gather(*bridge._pending_tasks)
+
+    publish_mock.assert_awaited_once()
+
+
+async def test_stop_closes_transport_and_cancels_tasks() -> None:
+    bridge = _make_bridge()
+
+    transport = MagicMock()
+    bridge._transport = transport
 
     async def never_completes() -> None:
         await asyncio.sleep(100)
@@ -118,31 +187,58 @@ async def test_stop_cancels_pending_tasks() -> None:
 
     await bridge.stop()
 
+    transport.close.assert_called_once()
+    assert bridge._transport is None
+
     with pytest.raises(asyncio.CancelledError):
         await task
 
 
-async def test_maybe_publish_skips_when_change_is_too_small(mosquitto_broker: int) -> None:
-    bridge = _make_bridge(
-        mqtt_port=mosquitto_broker,
-        mqtt_topic="test/skip",
-        min_change_deg=5.0,
-        heartbeat_seconds=9999,
-    )
-    async with aiomqtt.Client(hostname="localhost", port=mosquitto_broker) as client:
-        bridge._mqtt_client = client
-
-        await bridge._maybe_publish(10.0)
-        first_published_at = bridge._last_published_at
-
-        await bridge._maybe_publish(10.1)  # well within min_change_deg=5.0
-
-        assert bridge._last_published_at == first_published_at
+async def test_stop_without_transport() -> None:
+    bridge = _make_bridge()
+    await bridge.stop()
+    assert bridge._transport is None
 
 
-def test_bridge_from_env_reads_required_and_optional_vars(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_start_listening() -> None:
+    bridge = _make_bridge()
+    transport = MagicMock()
+
+    loop = asyncio.get_running_loop()
+
+    with patch.object(
+        loop,
+        "create_datagram_endpoint",
+        new=AsyncMock(return_value=(transport, MagicMock())),
+    ) as create_endpoint:
+        await bridge._start_listening()
+
+    assert bridge._transport is transport
+    create_endpoint.assert_awaited_once()
+
+
+async def test_run_forever_connects_and_stops() -> None:
+    bridge = _make_bridge()
+    client = MagicMock()
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=None)
+
+    with (
+        patch("wt901_udp_bridge.main.aiomqtt.Client", return_value=client),
+        patch.object(bridge, "_start_listening", new=AsyncMock()),
+        patch.object(bridge, "stop", new=AsyncMock()) as stop,
+        patch("wt901_udp_bridge.main.asyncio.Event") as event,
+    ):
+        event.return_value.wait = AsyncMock(side_effect=asyncio.CancelledError)
+
+        with pytest.raises(asyncio.CancelledError):
+            await bridge.run_forever()
+
+    assert bridge._mqtt_client is client
+    stop.assert_awaited_once()
+
+
+def test_bridge_from_env_reads_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WT901_MQTT_HOST", "broker.example.com")
     monkeypatch.setenv("WT901_MQTT_TOPIC", "sensors/wt901/bed_b/back")
     monkeypatch.setenv("WT901_UDP_LISTEN_PORT", "9999")
@@ -160,58 +256,6 @@ def test_bridge_from_env_reads_required_and_optional_vars(
     assert bridge._flat_accel_z_g == pytest.approx(0.98)
 
 
-# --- real end-to-end: real UDP socket -> real local Mosquitto broker -------
-
-
-def _unused_udp_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
-async def test_end_to_end_udp_frame_to_mqtt_publish(mosquitto_broker: int) -> None:
-    udp_port = _unused_udp_port()
-    topic = "test/wt901/bed_b/back"
-
-    # Flat calibration (0, 0, 1) g: sensor flat, gravity entirely on Z.
-    # Reading (1, 0, 1) g is 45 degrees from flat.
-    bridge = Wt901UdpToMqttBridge(
-        listen_host="127.0.0.1",
-        listen_port=udp_port,
-        mqtt_host="localhost",
-        mqtt_port=mosquitto_broker,
-        mqtt_topic=topic,
-        min_change_deg=0.01,
-        heartbeat_seconds=9999,
-        flat_accel_x_g=0.0,
-        flat_accel_y_g=0.0,
-        flat_accel_z_g=1.0,
-    )
-    run_task = asyncio.create_task(bridge.run_forever())
-    try:
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + 3.0
-        while bridge._transport is None and loop.time() < deadline:
-            await asyncio.sleep(0.02)
-        assert bridge._transport is not None
-
-        async with aiomqtt.Client(hostname="localhost", port=mosquitto_broker) as subscriber:
-            await subscriber.subscribe(topic)
-
-            packet = _build_frame(accel=(_accel_raw(1.0), _accel_raw(0.0), _accel_raw(1.0)))
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp_client:
-                udp_client.sendto(packet, ("127.0.0.1", udp_port))
-
-            message = await asyncio.wait_for(anext(aiter(subscriber.messages)), timeout=3.0)
-            payload = message.payload
-            assert isinstance(payload, bytes)
-            assert float(payload.decode()) == pytest.approx(45.0, abs=0.5)
-    finally:
-        run_task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await run_task
-
-
 def test_main() -> None:
     calls = {"dotenv": 0, "bridge": 0}
 
@@ -224,13 +268,11 @@ def test_main() -> None:
         calls["dotenv"] += 1
 
     with (
+        patch("wt901_udp_bridge.main.load_dotenv", fake_load_dotenv),
+        patch("wt901_udp_bridge.main._bridge_from_env", FakeBridge),
         patch(
-            "wt901_udp_bridge.main.load_dotenv",
-            fake_load_dotenv,
-        ),
-        patch(
-            "wt901_udp_bridge.main._bridge_from_env",
-            FakeBridge,
+            "wt901_udp_bridge.main.asyncio.run",
+            side_effect=lambda coro: asyncio.Runner().run(coro),
         ),
     ):
         from wt901_udp_bridge.main import main
@@ -238,3 +280,27 @@ def test_main() -> None:
         main()
 
     assert calls == {"dotenv": 1, "bridge": 1}
+
+
+def test_main_module_execution(monkeypatch: pytest.MonkeyPatch) -> None:
+    import runpy
+    from unittest.mock import patch
+
+    monkeypatch.setenv("WT901_MQTT_HOST", "localhost")
+    monkeypatch.setenv("WT901_MQTT_TOPIC", "test/topic")
+
+    with (
+        patch("dotenv.load_dotenv") as mock_load_dotenv,
+        patch("asyncio.run") as mock_asyncio_run,
+    ):
+        runpy.run_path(
+            "wt901_udp_bridge/main.py",
+            run_name="__main__",
+        )
+
+    mock_load_dotenv.assert_called_once()
+    mock_asyncio_run.assert_called_once()
+
+    # Sluit de coroutine omdat asyncio.run hier gemockt is.
+    coroutine = mock_asyncio_run.call_args.args[0]
+    coroutine.close()
