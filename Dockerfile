@@ -10,4 +10,4 @@ RUN pip install --no-cache-dir .
 # UDP port the WT901 streams to — must be published (-p 1399:1399/udp)
 EXPOSE 1399/udp
 
-ENTRYPOINT ["wt901_udp_bridge"]
+ENTRYPOINT ["wt901-udp-bridge"]

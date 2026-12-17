@@ -49,7 +49,7 @@ dev = [
 ]
 
 [project.scripts]
-wt901-udp-bridge = "wt901_udp_bridge.main:main"
+wt901_udp_bridge = "wt901_udp_bridge.main:main"
 
 [project.urls]
 Homepage = "https://github.com/dickkouwenhoven/WT901-UDP-Bridge"
