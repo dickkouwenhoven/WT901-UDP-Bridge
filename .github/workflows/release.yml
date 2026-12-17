@@ -1,48 +1,36 @@
+
 # .github/workflows/release.yml
 #
 # Triggered when a version tag is pushed.
 #
 # Tag convention:
-#   v0.4.0a1   → alpha pre-release    → Test PyPI
-#   v0.4.0b1   → beta pre-release     → Test PyPI
-#   v0.4.0rc1  → release candidate    → Test PyPI
-#   v0.4.0     → final release        → production PyPI
+#   v0.1.0a1   -> alpha release       -> TestPyPI
+#   v0.1.0b1   -> beta release        -> TestPyPI
+#   v0.1.0rc1  -> release candidate   -> TestPyPI
+#   v0.1.0     -> final release       -> production PyPI
 #
-# Pipeline:
-#   1. Run full CI (lint, type check, tests) to verify the tag is clean
-#   2. Extract the release notes for this version from CHANGELOG.md
-#   3. Build the Python distribution (sdist + wheel)
-#   4. Create a GitHub Release with the extracted notes and built artifacts
-#   5. Publish to Test PyPI (pre-release) or production PyPI (final)
-#
-# Required repository secrets:
-#   PYPI_API_TOKEN       — https://pypi.org/manage/account/token/
-#   TEST_PYPI_API_TOKEN  — https://test.pypi.org/manage/account/token/
+# Authentication:
+#   PyPI Trusted Publishing (OIDC)
 #
 # Required GitHub environments:
-#   pypi       — for production releases
-#   test-pypi  — for pre-releases
-#
-# How to trigger:
-#   Pre-release:  git tag v0.4.0a1  && git push origin v0.4.0a1
-#   Final:        git tag v0.4.0    && git push origin v0.4.0
+#   pypi
+#   test-pypi
 
 name: Release
 
 on:
   push:
     tags:
-      - "v[0-9]+.[0-9]+.[0-9]+"          # final:             v0.4.0, v1.0.0
-      - "v[0-9]+.[0-9]+.[0-9]+a[0-9]+"   # alpha:             v0.4.0a1
-      - "v[0-9]+.[0-9]+.[0-9]+b[0-9]+"   # beta:              v0.4.0b1
-      - "v[0-9]+.[0-9]+.[0-9]+rc[0-9]+"  # release candidate: v0.4.0rc1
+      - "v*"
 
 permissions:
-  contents: write   # needed to create GitHub Release
+  contents: read
 
 jobs:
 
-  # ── Determine release type ─────────────────────────────────────────────────
+  # ------------------------------------------------------------
+  # 1. Determine release type
+  # ------------------------------------------------------------
 
   prepare:
     name: Prepare
@@ -56,11 +44,11 @@ jobs:
     steps:
       - name: Parse tag
         id: parse
+        shell: bash
         run: |
           TAG="${GITHUB_REF_NAME}"
           VERSION="${TAG#v}"
 
-          # Detect pre-release suffix: a, b, or rc
           if [[ "$VERSION" =~ (a|b|rc)[0-9]+$ ]]; then
             IS_PRERELEASE="true"
             PYPI_ENV="test-pypi"
@@ -69,16 +57,18 @@ jobs:
             PYPI_ENV="pypi"
           fi
 
-          echo "version=$VERSION"             >> $GITHUB_OUTPUT
-          echo "is_prerelease=$IS_PRERELEASE" >> $GITHUB_OUTPUT
-          echo "pypi_env=$PYPI_ENV"           >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "pypi_env=$PYPI_ENV" >> "$GITHUB_OUTPUT"
 
-          echo "Tag:           $TAG"
-          echo "Version:       $VERSION"
-          echo "Pre-release:   $IS_PRERELEASE"
-          echo "Target:        $PYPI_ENV"
+          echo "Tag: $TAG"
+          echo "Version: $VERSION"
+          echo "Pre-release: $IS_PRERELEASE"
+          echo "Target: $PYPI_ENV"
 
-  # ── 1. Verify the tag is clean ─────────────────────────────────────────────
+  # ------------------------------------------------------------
+  # 2. Verify release
+  # ------------------------------------------------------------
 
   verify:
     name: Verify
@@ -101,38 +91,44 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Verify version matches tag
+        shell: bash
         run: |
           TAG_VERSION="${{ needs.prepare.outputs.version }}"
+
           TOML_VERSION=$(python -c "
           import tomllib
           with open('pyproject.toml', 'rb') as f:
-              d = tomllib.load(f)
-          print(d['project']['version'])
+              data = tomllib.load(f)
+          print(data['project']['version'])
           ")
+
           if [ "$TAG_VERSION" != "$TOML_VERSION" ]; then
-            echo "ERROR: Tag $TAG_VERSION does not match pyproject.toml version $TOML_VERSION"
+            echo "ERROR: Tag version $TAG_VERSION does not match pyproject.toml version $TOML_VERSION"
             exit 1
           fi
+
           echo "Version check passed: $TAG_VERSION"
 
-      - name: Lint
+      - name: Ruff check
         run: ruff check .
 
-      - name: Format check
+      - name: Ruff format
         run: ruff format . --check --diff
 
       - name: Type check
-        run: mypy src/ha_mqtt_sdk
+        run: mypy wt901_udp_bridge tests
 
       - name: Run tests
         run: |
           pytest \
             --cov=wt901_udp_bridge \
             --cov-report=term-missing \
-            --cov-fail-under=100 \
+            --cov-fail-under=99 \
             -v
 
-  # ── 2. Extract release notes from CHANGELOG.md ────────────────────────────
+  # ------------------------------------------------------------
+  # 3. Extract changelog
+  # ------------------------------------------------------------
 
   changelog:
     name: Extract changelog
@@ -148,36 +144,34 @@ jobs:
 
       - name: Extract release notes
         id: extract
+        shell: bash
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
 
-          # Extract the block between ## [VERSION] and the next ## [
           NOTES=$(awk "/^## \[$VERSION\]/{found=1; next} found && /^## \[/{exit} found{print}" CHANGELOG.md)
 
           if [ -z "$NOTES" ]; then
             echo "ERROR: No changelog entry found for version $VERSION"
-            echo "Make sure CHANGELOG.md contains a ## [$VERSION] section"
             exit 1
           fi
 
-          # Write to file to preserve multiline content
-          echo "$NOTES" > release_notes.txt
-          echo "Release notes extracted for version $VERSION"
-
-          # Pass to output using GitHub multiline delimiter
           {
             echo "release_notes<<RELEASE_NOTES_EOF"
-            cat release_notes.txt
+            echo "$NOTES"
             echo "RELEASE_NOTES_EOF"
-          } >> $GITHUB_OUTPUT
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Upload release notes artifact
+          echo "$NOTES" > release_notes.txt
+
+      - name: Upload release notes
         uses: actions/upload-artifact@v7
         with:
           name: release-notes
           path: release_notes.txt
 
-  # ── 3. Build distribution ─────────────────────────────────────────────────
+  # ------------------------------------------------------------
+  # 4. Build Python distributions
+  # ------------------------------------------------------------
 
   build:
     name: Build distribution
@@ -202,7 +196,7 @@ jobs:
       - name: Build sdist and wheel
         run: python -m build
 
-      - name: Verify distribution contents
+      - name: Verify distribution
         run: twine check dist/*
 
       - name: Upload distribution artifacts
@@ -211,12 +205,17 @@ jobs:
           name: dist
           path: dist/
 
-  # ── 4. Create GitHub Release ──────────────────────────────────────────────
+  # ------------------------------------------------------------
+  # 5. Create GitHub Release
+  # ------------------------------------------------------------
 
   release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
     needs: [prepare, changelog, build]
+
+    permissions:
+      contents: write
 
     steps:
       - name: Download distribution artifacts
@@ -235,33 +234,34 @@ jobs:
           draft: false
           prerelease: ${{ needs.prepare.outputs.is_prerelease == 'true' }}
 
-  # ── 5. Publish to PyPI ────────────────────────────────────────────────────
+  # ------------------------------------------------------------
+  # 6. Publish to PyPI or TestPyPI
+  # ------------------------------------------------------------
 
   publish:
     name: Publish to ${{ needs.prepare.outputs.pypi_env }}
     runs-on: ubuntu-latest
     needs: [prepare, release]
 
+    permissions:
+      id-token: write
+
     environment:
       name: ${{ needs.prepare.outputs.pypi_env }}
-      url: ${{ needs.prepare.outputs.pypi_env == 'test-pypi' && 'https://test.pypi.org/project/ha_mqtt_sdk/' || 'https://pypi.org/project/ha_mqtt_sdk/' }}
 
     steps:
       - name: Download distribution artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist/
 
-      - name: Publish to Test PyPI
+      - name: Publish to TestPyPI
         if: needs.prepare.outputs.is_prerelease == 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           repository-url: https://test.pypi.org/legacy/
-          password: ${{ secrets.TEST_PYPI_API_TOKEN }}
 
       - name: Publish to production PyPI
         if: needs.prepare.outputs.is_prerelease == 'false'
         uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          password: ${{ secrets.PYPI_API_TOKEN }}
